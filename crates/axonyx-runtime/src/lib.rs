@@ -5511,11 +5511,15 @@ fn ax_action_script() -> &'static str {
     xhr.send(formData);
   });
 
-  const actionRefreshTarget = (payload) => {
-    const redirect = payload?.redirectFallback !== true && typeof payload?.redirect === "string" && payload.redirect;
+  const actionDestination = (payload) => {
+    const redirect = typeof payload?.redirect === "string" && payload.redirect;
     try {
-      const target = new URL(redirect || window.location.href, window.location.href);
-      return target.origin === window.location.origin ? target.pathname + target.search : null;
+      const current = new URL(window.location.href);
+      if (!redirect) return current;
+      const target = new URL(redirect, current);
+      if (payload.redirectFallback === true && target.origin === current.origin
+          && target.pathname === current.pathname && !target.search && !target.hash) return current;
+      return target;
     } catch (_error) {
       return null;
     }
@@ -5523,8 +5527,9 @@ fn ax_action_script() -> &'static str {
 
   const refreshDataBindings = async (payload, form, refreshes) => {
     if (!refreshes.length || typeof fetch !== "function") return false;
-    const routePath = actionRefreshTarget(payload);
-    if (routePath === null) return false;
+    const target = actionDestination(payload);
+    if (!target || target.origin !== window.location.origin) return false;
+    const routePath = target.pathname + target.search;
     const results = await Promise.all(refreshes.map(async (refresh) => {
       if (!refresh || typeof refresh.name !== "string" || !refresh.name) return false;
       const url = new URL("/__axonyx/data", window.location.href);
@@ -5595,7 +5600,7 @@ fn ax_action_script() -> &'static str {
       detail: { form, payload, patches, invalidations, refreshes },
     }));
     if (!refreshed && (patches.length === 0 || !canApplyPatches) && payload?.redirect) {
-      if (payload.redirectFallback === true) window.location.reload();
+      if (payload.redirectFallback === true && actionDestination(payload)?.href === window.location.href) window.location.reload();
       else window.location.assign(payload.redirect);
     }
   };

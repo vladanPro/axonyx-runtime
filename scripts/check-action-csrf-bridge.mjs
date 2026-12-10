@@ -88,6 +88,7 @@ assert.equal(foreignResult.fieldAttributes.has("aria-invalid"), false);
 const refreshes = [{ name: "posts" }, { name: "selected" }];
 for (const [payload, expected] of [
   [{ redirect: "/posts", redirectFallback: true }, "/posts?id=a%2Fb&id=42"],
+  [{ redirect: "/other", redirectFallback: true }, "/other"],
   [{}, "/posts?id=a%2Fb&id=42"],
   [{ redirect: "/posts?id=another#result" }, "/posts?id=another"],
   [{ redirect: "/posts" }, "/posts"],
@@ -98,4 +99,4 @@ for (const [payload, expected] of [
   assert.deepEqual(requests.map(({ url }) => url.searchParams.get("path")), expected === null ? [] : [expected, expected]);
   if (expected !== null) assert.deepEqual(requests.map(({ url }) => url.searchParams.get("name")), ["posts", "selected"]);
 }
-console.log("Action CSRF and refresh bridge checks passed (13 scenarios).");
+console.log("Action CSRF and refresh bridge checks passed (14 scenarios).");
