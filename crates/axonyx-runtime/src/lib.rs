@@ -5511,18 +5511,20 @@ fn ax_action_script() -> &'static str {
     xhr.send(formData);
   });
 
-  const actionRoutePath = (payload) => {
-    const redirect = typeof payload?.redirect === "string" && payload.redirect ? payload.redirect : window.location.pathname;
+  const actionRefreshTarget = (payload) => {
+    const redirect = payload?.redirectFallback !== true && typeof payload?.redirect === "string" && payload.redirect;
     try {
-      return new URL(redirect, window.location.href).pathname;
+      const target = new URL(redirect || window.location.href, window.location.href);
+      return target.origin === window.location.origin ? target.pathname + target.search : null;
     } catch (_error) {
-      return window.location.pathname;
+      return null;
     }
   };
 
   const refreshDataBindings = async (payload, form, refreshes) => {
     if (!refreshes.length || typeof fetch !== "function") return false;
-    const routePath = actionRoutePath(payload);
+    const routePath = actionRefreshTarget(payload);
+    if (routePath === null) return false;
     const results = await Promise.all(refreshes.map(async (refresh) => {
       if (!refresh || typeof refresh.name !== "string" || !refresh.name) return false;
       const url = new URL("/__axonyx/data", window.location.href);
@@ -5593,7 +5595,8 @@ fn ax_action_script() -> &'static str {
       detail: { form, payload, patches, invalidations, refreshes },
     }));
     if (!refreshed && (patches.length === 0 || !canApplyPatches) && payload?.redirect) {
-      window.location.assign(payload.redirect);
+      if (payload.redirectFallback === true) window.location.reload();
+      else window.location.assign(payload.redirect);
     }
   };
 
