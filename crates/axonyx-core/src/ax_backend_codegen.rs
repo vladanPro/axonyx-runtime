@@ -159,8 +159,8 @@ pub fn generate_backend_module(plan: &AxBackendPlan) -> Result<String, AxBackend
     out.push_str("    }\n");
     out.push_str("    response\n");
     out.push_str("}\n\n");
-    out.push_str("fn __ax_action_payload(payload: Value, patches: Vec<Value>, invalidations: Vec<Value>, redirect: Option<String>) -> Value {\n");
-    out.push_str("    json!({ \"ok\": true, \"redirect\": redirect, \"value\": payload, \"patches\": patches, \"invalidations\": invalidations, \"refreshes\": [] })\n");
+    out.push_str("fn __ax_action_payload(payload: Value, patches: Vec<Value>, invalidations: Vec<Value>, redirect: Option<String>, redirect_fallback: bool) -> Value {\n");
+    out.push_str("    json!({ \"ok\": true, \"redirect\": redirect, \"redirectFallback\": redirect_fallback, \"value\": payload, \"patches\": patches, \"invalidations\": invalidations, \"refreshes\": [] })\n");
     out.push_str("}\n\n");
     out.push_str("fn __ax_action_error_payload(message: String, value: Value, status: u16, redirect: Option<String>) -> Value {\n");
     out.push_str("    json!({ \"ok\": false, \"redirect\": redirect, \"error\": { \"message\": message, \"status\": status, \"value\": value }, \"patches\": [], \"invalidations\": [], \"refreshes\": [] })\n");
@@ -1272,7 +1272,7 @@ fn render_handler_fn(
         if route_response {
             out.push_str("    Ok(__ax_finalize_response(AxHttpResponse::json(200, &ok_payload()).map_err(|error| AxRuntimeError::message(error.to_string()))?, __ax_headers, __ax_cookies))\n");
         } else if action_response {
-            out.push_str("    Ok(AxActionOutput::new(__ax_action_payload(ok_payload(), __ax_patches, __ax_invalidations, __ax_redirect)).with_cookies(__ax_cookies))\n");
+            out.push_str("    Ok(AxActionOutput::new(__ax_action_payload(ok_payload(), __ax_patches, __ax_invalidations, __ax_redirect, true)).with_cookies(__ax_cookies))\n");
         } else {
             out.push_str("    Ok(ok_payload())\n");
         }
@@ -2717,7 +2717,7 @@ fn render_return_step(value: &AxReturnPlan, route_response: bool, action_respons
     if action_response {
         return match value {
             AxReturnPlan::Expr(expr) | AxReturnPlan::Json(expr) => format!(
-                "    Ok(AxActionOutput::new(__ax_action_payload(json!({}), __ax_patches, __ax_invalidations, __ax_redirect)).with_cookies(__ax_cookies))\n",
+                "    Ok(AxActionOutput::new(__ax_action_payload(json!({}), __ax_patches, __ax_invalidations, __ax_redirect, true)).with_cookies(__ax_cookies))\n",
                 render_borrowed_expr(expr)
             ),
             AxReturnPlan::PrivateResponse { .. } | AxReturnPlan::PublicResponse { .. } => "    Err(AxRuntimeError::message(\"invalid binary return location\"))\n".into(),
@@ -2725,10 +2725,10 @@ fn render_return_step(value: &AxReturnPlan, route_response: bool, action_respons
             | AxReturnPlan::NoContent
             | AxReturnPlan::NotFound
             | AxReturnPlan::Forbidden => {
-                "    Ok(AxActionOutput::new(__ax_action_payload(ok_payload(), __ax_patches, __ax_invalidations, __ax_redirect)).with_cookies(__ax_cookies))\n".to_string()
+                "    Ok(AxActionOutput::new(__ax_action_payload(ok_payload(), __ax_patches, __ax_invalidations, __ax_redirect, true)).with_cookies(__ax_cookies))\n".to_string()
             }
             AxReturnPlan::Redirect { target, .. } => format!(
-                "    Ok(AxActionOutput::new(__ax_action_payload(ok_payload(), __ax_patches, __ax_invalidations, Some({}))).with_cookies(__ax_cookies))\n",
+                "    Ok(AxActionOutput::new(__ax_action_payload(ok_payload(), __ax_patches, __ax_invalidations, Some({}), false)).with_cookies(__ax_cookies))\n",
                 render_redirect_target(target)
             ),
         };
@@ -3675,7 +3675,7 @@ action publishPost(id: String, title: String) {
         assert!(module.contains(
             "__ax_push_invalidation(&mut __ax_invalidations, \"posts\".to_string(), false)"
         ));
-        assert!(module.contains("Ok(AxActionOutput::new(__ax_action_payload(ok_payload(), __ax_patches, __ax_invalidations, __ax_redirect)).with_cookies(__ax_cookies))"));
+        assert!(module.contains("Ok(AxActionOutput::new(__ax_action_payload(ok_payload(), __ax_patches, __ax_invalidations, __ax_redirect, true)).with_cookies(__ax_cookies))"));
     }
 
     #[test]
@@ -3844,7 +3844,7 @@ action SetTheme(theme: string) {
         assert!(module.contains("__ax_patches.push(json!({\"op\":\"set\""));
         assert!(module.contains("\"signal\":(\"ThemeSwitch.theme\".to_string()).to_string()"));
         assert!(module.contains("\"value\":&input.theme"));
-        assert!(module.contains("Ok(AxActionOutput::new(__ax_action_payload(ok_payload(), __ax_patches, __ax_invalidations, __ax_redirect)).with_cookies(__ax_cookies))"));
+        assert!(module.contains("Ok(AxActionOutput::new(__ax_action_payload(ok_payload(), __ax_patches, __ax_invalidations, __ax_redirect, true)).with_cookies(__ax_cookies))"));
         assert!(!module.contains("// patch"));
     }
 
