@@ -8,7 +8,7 @@ const start = source.indexOf(marker);
 assert.notEqual(start, -1);
 const script = source.slice(start + marker.length, source.indexOf('</script>"##', start));
 
-async function run(action, token, denied = false, invalid = false, result = undefined) {
+async function run(action, token, denied = false, invalid = false, result = undefined, refreshPayload) {
   let submit;
   const calls = [];
   const attributes = new Map();
@@ -32,7 +32,7 @@ async function run(action, token, denied = false, invalid = false, result = unde
   }
   const form = new Form();
   const window = {
-    location: { href: "https://axonyx.dev/posts", origin: "https://axonyx.dev", reload() {}, assign() {} },
+    location: Object.assign(new URL("https://axonyx.dev/posts?id=a%2Fb&id=42#section"), { reload() {}, assign() {} }),
     dispatchEvent() {},
   };
   vm.runInNewContext(script, {
@@ -46,11 +46,14 @@ async function run(action, token, denied = false, invalid = false, result = unde
     CustomEvent: class {}, console,
     fetch: async (url, options) => {
       calls.push({ url, options });
+      if (url instanceof URL && url.pathname === "/__axonyx/data") {
+        return { ok: true, headers: { get: () => "application/ax-data+json" }, json: async () => ({ ok: true }) };
+      }
       return url === "/__axonyx/csrf"
         ? { ok: !denied, json: async () => ({ token }) }
         : invalid
           ? { ok: false, headers: { get: () => "application/ax-error+json" }, json: async () => ({ form: result, error: { status: 422, value: { fields: { email: "<script>not executable</script>" } } } }) }
-          : { ok: true, headers: { get: () => "application/ax-patch+json" }, json: async () => ({ patches: [], invalidations: [], refreshes: [] }) };
+          : { ok: true, headers: { get: () => "application/ax-patch+json" }, json: async () => refreshPayload ?? ({ patches: [], invalidations: [], refreshes: [] }) };
     },
   });
   await submit({ target: form, preventDefault() {} });
@@ -82,4 +85,18 @@ assert.equal(matching.message.textContent, "Contract message");
 const foreignResult = await run("https://axonyx.dev/__axonyx/action?name=Register&path=%2Fposts", proof, false, true, { version: 1, action: "Login", route: "/posts", fields: { email: "Wrong form" } });
 assert.equal(foreignResult.message.textContent, "");
 assert.equal(foreignResult.fieldAttributes.has("aria-invalid"), false);
-console.log("Action CSRF bridge checks passed (8 scenarios).");
+const refreshes = [{ name: "posts" }, { name: "selected" }];
+for (const [payload, expected] of [
+  [{ redirect: "/posts", redirectFallback: true }, "/posts?id=a%2Fb&id=42"],
+  [{ redirect: "/other", redirectFallback: true }, "/other"],
+  [{}, "/posts?id=a%2Fb&id=42"],
+  [{ redirect: "/posts?id=another#result" }, "/posts?id=another"],
+  [{ redirect: "/posts" }, "/posts"],
+  [{ redirect: "https://example.com/posts?id=foreign" }, null],
+]) {
+  const refreshed = await run("https://axonyx.dev/__axonyx/action", proof, false, false, undefined, { ...payload, refreshes });
+  const requests = refreshed.calls.filter(({ url }) => url instanceof URL && url.pathname === "/__axonyx/data");
+  assert.deepEqual(requests.map(({ url }) => url.searchParams.get("path")), expected === null ? [] : [expected, expected]);
+  if (expected !== null) assert.deepEqual(requests.map(({ url }) => url.searchParams.get("name")), ["posts", "selected"]);
+}
+console.log("Action CSRF and refresh bridge checks passed (14 scenarios).");
