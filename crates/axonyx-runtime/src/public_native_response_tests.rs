@@ -71,6 +71,17 @@ fn public_xml_is_utf8_inline_bounded_and_rechecks_the_callback() {
     assert_eq!(response.content_type, "application/xml; charset=utf-8");
     assert_eq!(response.header_value("Content-Disposition"), Some("inline"));
     headers(&response);
+    assert!(crate::validate_private_binary_response(&response).is_ok());
+    assert!(crate::validate_api_response_bytes(
+        response.status,
+        &response.content_type,
+        xml.as_bytes(),
+        "Binary",
+        &axonyx_core::ax_types::AxDataContext::default()
+    )
+    .is_ok());
+    let response = crate::finalize_private_binary_response(response);
+    assert_eq!(response.status, 200);
     assert_eq!(response.body.into_bytes(), xml.as_bytes());
     active.store(false, Ordering::SeqCst);
     assert_eq!(
