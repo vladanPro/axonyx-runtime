@@ -34,8 +34,13 @@ pub enum AxNativeResponseError {
 
 /// Fields are private and this type deliberately does not implement Serialize.
 pub struct AxNativeBinaryResponse {
-    kind: AxNativeBinaryType,
+    kind: NativeResponseKind,
     bytes: Vec<u8>,
+}
+
+enum NativeResponseKind {
+    Binary(AxNativeBinaryType),
+    Xml,
 }
 
 impl AxNativeBinaryResponse {
@@ -43,7 +48,19 @@ impl AxNativeBinaryResponse {
         if bytes.is_empty() || bytes.len() > MAX_NATIVE_BINARY_BYTES {
             return Err(AxNativeResponseError::Unavailable);
         }
-        Ok(Self { kind, bytes })
+        Ok(Self {
+            kind: NativeResponseKind::Binary(kind),
+            bytes,
+        })
+    }
+
+    /// Bounded UTF-8 XML from a trusted callback. The application owns XML
+    /// construction/escaping; this does not parse XML or fetch external entities.
+    pub fn xml(bytes: Vec<u8>) -> Result<Self, AxNativeResponseError> {
+        std::str::from_utf8(&bytes).map_err(|_| AxNativeResponseError::Unavailable)?;
+        let mut response = Self::new(AxNativeBinaryType::OctetStream, bytes)?;
+        response.kind = NativeResponseKind::Xml;
+        Ok(response)
     }
 
     pub(crate) fn into_response(self, limit: usize) -> AxHttpResponse {
@@ -51,12 +68,15 @@ impl AxNativeBinaryResponse {
             return private_error(AxNativeResponseError::Unavailable);
         }
         let content_type = match self.kind {
-            AxNativeBinaryType::Png => "image/png",
-            AxNativeBinaryType::Jpeg => "image/jpeg",
-            AxNativeBinaryType::OctetStream => "application/octet-stream",
+            NativeResponseKind::Binary(AxNativeBinaryType::Png) => "image/png",
+            NativeResponseKind::Binary(AxNativeBinaryType::Jpeg) => "image/jpeg",
+            NativeResponseKind::Binary(AxNativeBinaryType::OctetStream) => {
+                "application/octet-stream"
+            }
+            NativeResponseKind::Xml => "application/xml; charset=utf-8",
         };
         let disposition = match self.kind {
-            AxNativeBinaryType::OctetStream => "attachment",
+            NativeResponseKind::Binary(AxNativeBinaryType::OctetStream) => "attachment",
             _ => "inline",
         };
         private_headers(AxHttpResponse::bytes(200, content_type, self.bytes))
