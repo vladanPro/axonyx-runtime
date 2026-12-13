@@ -152,7 +152,10 @@ pub fn validate_private_binary_response(
         || !matches!(size, Some(1..=native_response::MAX_NATIVE_BINARY_BYTES))
         || !matches!(
             response.content_type.as_str(),
-            "image/png" | "image/jpeg" | "application/octet-stream"
+            "image/png"
+                | "image/jpeg"
+                | "application/octet-stream"
+                | "application/xml; charset=utf-8"
         )
         || response.header_value("Cache-Control") != Some("private, no-store")
         || response.header_value("X-Content-Type-Options") != Some("nosniff")
@@ -179,7 +182,10 @@ pub fn validate_api_response_bytes(
             || body.len() > native_response::MAX_NATIVE_BINARY_BYTES
             || !matches!(
                 content_type,
-                "image/png" | "image/jpeg" | "application/octet-stream"
+                "image/png"
+                    | "image/jpeg"
+                    | "application/octet-stream"
+                    | "application/xml; charset=utf-8"
             )
         {
             return Err(AxApiResponseValidationError::InvalidBinaryResponse);
