@@ -44,6 +44,53 @@ fn headers(response: &AxHttpResponse) {
 }
 
 #[test]
+fn public_xml_is_utf8_inline_bounded_and_rechecks_the_callback() {
+    let active = Arc::new(AtomicBool::new(true));
+    let grant = active.clone();
+    let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><urlset>\u{017e} &amp; safe</urlset>";
+    let mut registry = AxNativeRegistry::default();
+    registry
+        .register_public_response("sitemap.read", 1024, move |_: ()| {
+            if !grant.load(Ordering::SeqCst) {
+                return Err(AxNativeResponseError::NotFound);
+            }
+            AxNativeBinaryResponse::xml(xml.as_bytes().to_vec())
+        })
+        .unwrap();
+    registry
+        .register_public_response("sitemap.oversize", 2, |_: ()| {
+            AxNativeBinaryResponse::xml(b"<xml/>".to_vec())
+        })
+        .unwrap();
+    let runtime = runtime(registry);
+    let request = AxHttpRequest::new("GET", "/sitemap.xml").with_header("If-None-Match", "*");
+    let response = runtime
+        .runtime_native_public_response(&request, "sitemap.read", Value::Null)
+        .unwrap();
+    assert_eq!(response.status, 200);
+    assert_eq!(response.content_type, "application/xml; charset=utf-8");
+    assert_eq!(response.header_value("Content-Disposition"), Some("inline"));
+    headers(&response);
+    assert_eq!(response.body.into_bytes(), xml.as_bytes());
+    active.store(false, Ordering::SeqCst);
+    assert_eq!(
+        runtime
+            .runtime_native_public_response(&request, "sitemap.read", Value::Null)
+            .unwrap()
+            .status,
+        404
+    );
+    let too_large = runtime
+        .runtime_native_public_response(&request, "sitemap.oversize", Value::Null)
+        .unwrap();
+    assert_eq!(too_large.status, 500);
+    headers(&too_large);
+    assert!(AxNativeBinaryResponse::xml(vec![255]).is_err());
+    assert!(AxNativeBinaryResponse::xml(vec![]).is_err());
+    assert!(AxNativeBinaryResponse::xml(vec![b'x'; MAX_NATIVE_BINARY_BYTES + 1]).is_err());
+}
+
+#[test]
 fn anonymous_reads_recheck_product_grants_and_ignore_cache_validators() {
     let published = Arc::new(AtomicBool::new(true));
     let grant = published.clone();
