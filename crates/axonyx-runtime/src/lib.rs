@@ -830,6 +830,7 @@ impl AxPreviewStore {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AxPreviewActionResult {
     pub redirect_to: Option<String>,
+    pub redirect_fallback: bool,
     pub value: AxValue,
     pub patches: Vec<AxPreviewStatePatch>,
     pub invalidations: Vec<AxPreviewInvalidation>,
@@ -2124,6 +2125,7 @@ fn execute_preview_action(
     }
 
     let mut redirect_to = None;
+    let mut redirect_fallback = true;
     let mut value = AxValue::record([("ok", AxValue::Bool(true))]);
     let mut patches = Vec::new();
     let mut invalidations = Vec::new();
@@ -2367,12 +2369,25 @@ fn execute_preview_action(
                 )?;
                 return Ok(AxPreviewActionResult {
                     redirect_to,
+                    redirect_fallback,
                     value,
                     patches,
                     invalidations,
                     cookies,
                     error: Some(error),
                 });
+            }
+            AxStepPlan::Return(AxReturnPlan::Redirect { target, .. }) => {
+                let AxValue::String(target) =
+                    eval_preview_expr_with_functions(target, &scope, env, functions)?
+                else {
+                    return Err(PreviewError::Runtime {
+                        message: "Redirect target must be a string".to_string(),
+                    });
+                };
+                redirect_to = Some(target);
+                redirect_fallback = false;
+                break;
             }
             AxStepPlan::Return(result) => {
                 value = eval_preview_return_with_functions(result, &scope, env, functions)?;
@@ -2429,6 +2444,7 @@ fn execute_preview_action(
                             .max(1);
                             return Ok(AxPreviewActionResult {
                                 redirect_to: None,
+                                redirect_fallback,
                                 value,
                                 patches,
                                 invalidations,
@@ -2457,6 +2473,7 @@ fn execute_preview_action(
 
     Ok(AxPreviewActionResult {
         redirect_to,
+        redirect_fallback,
         value,
         patches,
         invalidations,
@@ -9937,6 +9954,7 @@ action CreatePost
         .expect("action should execute");
 
         assert_eq!(result.redirect_to.as_deref(), Some("/posts"));
+        assert!(result.redirect_fallback);
 
         let html = preview_ax_route_with_backend(
             &[],
@@ -10132,6 +10150,26 @@ action CreatePost
 
         drop(connection);
         std::fs::remove_file(path).expect("sqlite database should clean up");
+    }
+
+    #[test]
+    fn preview_action_explicit_redirect_wins_over_revalidation() {
+        let source = r#"
+action Save(destination: String) {
+  revalidate "/posts"
+  return redirect(input.destination)
+}
+"#;
+        let result = execute_preview_action_sources(
+            &[source],
+            "Save",
+            &BTreeMap::from([("destination".into(), "/posts/new".into())]),
+            &mut AxPreviewStore::default(),
+        )
+        .expect("action should return an explicit redirect");
+        assert_eq!(result.redirect_to.as_deref(), Some("/posts/new"));
+        assert!(!result.redirect_fallback);
+        assert_eq!(result.invalidations.len(), 1);
     }
 
     #[test]
